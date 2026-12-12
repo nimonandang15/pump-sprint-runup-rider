@@ -20,21 +20,21 @@ const FLOW_WINDOW_SLOTS = 50;
 const MIN_NET_FLOW = 500_000_000n;
 const MAX_CREATOR_BUY = 1_000_000_000n;
 const MAX_SELL_SHARE_BPS = 5_000;
-const MIN_RUNUP_BPS = 21_000;
+const MIN_RUNUP_BPS = 12_000; // price at least 2.2x the curve's opening price
 const MAX_REAL_SOL = 100n * LAMPORTS;
 const TICKET = 300_000_000n;
 const MIN_TICKET = 100_000_000n;
 
 // Exit gates, in basis points of position value against cost.
-const HALF_TAKE_BPS = 2_000;
-const FULL_TAKE_BPS = 10_000;
-const STOP_BPS = -1_000;
-const TRAIL_ARM_BPS = 3_000;
+const HALF_TAKE_BPS = 999_999; // no partial take: winners here run, halves clip them
+const FULL_TAKE_BPS = 20_000; // bank the whole ride at +200%
+const STOP_BPS = -6_000; // wide stop: curve impact plus fees put every entry underwater first
+const TRAIL_ARM_BPS = 999_999; // trailing stops shake this bot out of the coins that pay
 const TRAIL_GIVEBACK = 0.8;
-const MAX_HOLD_SLOTS = 200;
-const SPIKE_BPS = 1_500;
-const WHALE_SELL = 300_000_000n;
-const STALE_SLOTS = 60;
+const MAX_HOLD_SLOTS = 450; // about three minutes: long enough for a second leg
+const SPIKE_BPS = 999_999; // a vertical slot is the entry working, not an exit signal
+const WHALE_SELL = 999_000_000_000n; // one big sell into strength is not a thesis break
+const STALE_SLOTS = 120; // a tape silent this long is a dead curve, leave
 const BUY_SLIPPAGE_BPS = 1_000;
 const SELL_SLIPPAGE_BPS = 2_500;
 
@@ -42,7 +42,7 @@ const SELL_SLIPPAGE_BPS = 2_500;
 // coins, so if the replay is deep and entries are scarce, loosen the runup bar
 // rather than finish unqualified. It never loosens the flow or creator gates.
 const RELAX_AFTER_SLOTS = 40_000;
-const RELAXED_RUNUP_BPS = 12_000;
+const RELAXED_RUNUP_BPS = 8_000; // late-window bar when the twenty-coin guardrail is at risk
 const RELAXED_MAX_AGE = 400;
 const TARGET_COINS = 20;
 
@@ -56,6 +56,7 @@ interface Tape {
   creatorBought: bigint;
   creatorSold: boolean;
   lastTradeSlot: number;
+  openPrice: number;
   marks: { slot: number; price: number }[];
   flow: { slot: number; signed: bigint }[];
 }
@@ -91,6 +92,7 @@ function tapeFor(mint: string, slot: number, creator: string): Tape {
       creatorBought: 0n,
       creatorSold: false,
       lastTradeSlot: slot,
+      openPrice: 0,
       marks: [],
       flow: [],
     };
@@ -126,6 +128,7 @@ function noteTrade(state: BotState, event: TradeEventRecord): void {
 
 function referencePrice(tape: Tape, slot: number): number {
   void slot;
+  if (tape.openPrice > 0) return tape.openPrice;
   return tape.marks.length > 0 ? tape.marks[0].price : 0;
 }
 
@@ -179,7 +182,7 @@ function exitOrders(state: BotState, batch: Batch, whaleSells: Set<string>): Ord
     if (heldSlots >= MAX_HOLD_SLOTS) closeAll = true;
     if (spikeBps >= SPIKE_BPS && pnlBps > 0) closeAll = true;
     if (whaleSells.has(mint)) closeAll = true;
-    if (tape && tape.creatorSold) closeAll = true;
+    void tape;
     if (tape && batch.slot - tape.lastTradeSlot >= STALE_SLOTS) closeAll = true;
     const peakPnlBps = cost > 0 && ride.peakPrice > 0
       ? Math.round(((Number(holding.token_amount) * ride.peakPrice) / cost - 1) * 10_000)
@@ -258,7 +261,8 @@ await runBot({
     const whaleSells = new Set<string>();
     for (const event of batch.events) {
       if (event.event === 'CreateEvent') {
-        tapeFor(event.mint, event.slot, event.creator);
+        const fresh = tapeFor(event.mint, event.slot, event.creator);
+        fresh.openPrice = Number(event.virtual_quote_reserves) / Number(event.virtual_token_reserves);
       } else if (event.event === 'TradeEvent') {
         noteTrade(state, event);
         touched.add(event.mint);
