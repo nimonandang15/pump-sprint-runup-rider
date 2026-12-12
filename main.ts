@@ -115,28 +115,19 @@ function noteTrade(state: BotState, event: TradeEventRecord): void {
     if (event.user === tape.creator) tape.creatorSold = true;
   }
   const price = curvePrice(state, event.mint);
-  if (price > 0) tape.marks.push({ slot: event.slot, price });
-  while (tape.marks.length > 2 && tape.marks[0].slot < event.slot - FLOW_WINDOW_SLOTS - 5) {
-    tape.marks.shift();
-  }
+  if (price > 0 && tape.marks.length === 0) tape.marks.push({ slot: event.slot, price });
   while (tape.flow.length > 0 && tape.flow[0].slot < event.slot - FLOW_WINDOW_SLOTS) {
     tape.flow.shift();
   }
 }
 
 function referencePrice(tape: Tape, slot: number): number {
-  let ref = 0;
-  for (const mark of tape.marks) {
-    if (mark.slot <= slot - FLOW_WINDOW_SLOTS) ref = mark.price;
-    else break;
-  }
-  return ref;
+  void slot;
+  return tape.marks.length > 0 ? tape.marks[0].price : 0;
 }
 
 function netFlow(tape: Tape): bigint {
-  let total = 0n;
-  for (const entry of tape.flow) total += entry.signed;
-  return total;
+  return tape.bought - tape.sold;
 }
 
 function sellShareBps(tape: Tape): number {
