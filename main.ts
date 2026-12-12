@@ -115,7 +115,10 @@ function noteTrade(state: BotState, event: TradeEventRecord): void {
     if (event.user === tape.creator) tape.creatorSold = true;
   }
   const price = curvePrice(state, event.mint);
-  if (price > 0 && tape.marks.length === 0) tape.marks.push({ slot: event.slot, price });
+  if (price > 0) tape.marks.push({ slot: event.slot, price });
+  while (tape.marks.length > 2 && tape.marks[1].slot <= event.slot - FLOW_WINDOW_SLOTS) {
+    tape.marks.shift();
+  }
   while (tape.flow.length > 0 && tape.flow[0].slot < event.slot - FLOW_WINDOW_SLOTS) {
     tape.flow.shift();
   }
